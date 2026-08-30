@@ -1,34 +1,54 @@
 const BASE_URL = 'https://api.themoviedb.org/3';
 const IMAGE_BASE = 'https://image.tmdb.org/t/p';
 
-function token() {
-  const value = process.env.TMDB_API_TOKEN;
-  if (!value) throw new Error('TMDB_API_TOKEN is missing. Copy .env.example to .env and add your TMDB API Read Access Token.');
-  return value;
+function credential() {
+  const raw = process.env.TMDB_API_TOKEN || process.env.TMDB_API_KEY || '';
+  const value = String(raw).trim().replace(/^['"]|['"]$/g, '');
+
+  if (!value) {
+    throw new Error(
+      'TMDB credential missing. Set TMDB_API_TOKEN to either your TMDB API Read Access Token (eyJ...) or your v3 API key.'
+    );
+  }
+
+  // TMDB Read Access Tokens are JWT-like strings beginning with eyJ.
+  // The older v3 API key is a shorter hex/string value and must be sent as api_key.
+  return value.startsWith('eyJ')
+    ? { mode: 'bearer', value }
+    : { mode: 'api_key', value };
 }
 
 async function tmdb(path, params = {}) {
+  const auth = credential();
   const url = new URL(`${BASE_URL}${path}`);
+
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+    if (value !== undefined && value !== null && value !== '') {
+      url.searchParams.set(key, String(value));
+    }
   }
 
-  const response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token()}`,
-      accept: 'application/json'
-    }
-  });
+  const headers = { accept: 'application/json' };
+  if (auth.mode === 'bearer') {
+    headers.Authorization = `Bearer ${auth.value}`;
+  } else {
+    url.searchParams.set('api_key', auth.value);
+  }
+
+  const response = await fetch(url, { headers });
 
   if (!response.ok) {
     const body = await response.text();
-    throw new Error(`TMDB ${response.status}: ${body.slice(0, 300)}`);
+    throw new Error(
+      `TMDB ${response.status} (${auth.mode}) ${path}: ${body.slice(0, 500)}`
+    );
   }
 
   return response.json();
 }
 
 const genreCache = { movie: null, series: null };
+const externalIdCache = new Map();
 
 async function getGenres(type) {
   if (genreCache[type]) return genreCache[type];
@@ -39,13 +59,21 @@ async function getGenres(type) {
 }
 
 async function externalId(type, tmdbId) {
+  const key = `${type}:${tmdbId}`;
+  if (externalIdCache.has(key)) return externalIdCache.get(key);
+
   const media = type === 'series' ? 'tv' : 'movie';
   const data = await tmdb(`/${media}/${tmdbId}/external_ids`);
-  return data.imdb_id || null;
+  const imdbId = data.imdb_id || null;
+  externalIdCache.set(key, imdbId);
+  return imdbId;
 }
 
 async function toMeta(item, type) {
-  const imdbId = await externalId(type, item.id).catch(() => null);
+  const imdbId = await externalId(type, item.id).catch((error) => {
+    console.warn(`[tmdb external id] ${type}/${item.id}: ${error.message}`);
+    return null;
+  });
   if (!imdbId) return null;
 
   const name = type === 'series' ? item.name : item.title;
@@ -64,14 +92,13 @@ async function toMeta(item, type) {
   };
 }
 
-async function mapMetas(results, type, limit = 30) {
+async function mapMetas(results, type, limit = 20) {
   const chosen = (results || []).filter(x => x && x.poster_path).slice(0, limit);
   const metas = await Promise.all(chosen.map(item => toMeta(item, type)));
   return metas.filter(Boolean);
 }
 
 function pageFromSkip(skip = 0) {
-  // TMDB returns 20 results per page. Stremio skip is an item offset.
   return Math.floor(Number(skip || 0) / 20) + 1;
 }
 
@@ -83,6 +110,11 @@ function daysAgo(days) {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() - days);
   return d.toISOString().slice(0, 10);
+}
+
+async function testConnection() {
+  const data = await tmdb('/configuration');
+  return Boolean(data && data.images);
 }
 
 async function getCatalog({ id, type, extra = {} }) {
@@ -149,8 +181,6 @@ async function getCatalog({ id, type, extra = {} }) {
       return mapMetas(data.results, type);
     }
     case 'recommended': {
-      // V1 recommendations: acclaimed, popular titles with enough votes,
-      // biased toward the last several years. Personalisation comes in V2.
       const data = await tmdb(`/discover/${media}`, {
         ...common,
         sort_by: 'vote_average.desc',
@@ -180,4 +210,4 @@ async function getCatalog({ id, type, extra = {} }) {
   }
 }
 
-module.exports = { getCatalog };
+module.exports = { getCatalog, testConnection };

@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 const { addonBuilder, serveHTTP } = require('stremio-addon-sdk');
-const { getCatalog } = require('./tmdb');
+const { getCatalog, testConnection } = require('./tmdb');
 
 const genres = [
   'Action', 'Adventure', 'Animation', 'Comedy', 'Crime', 'Documentary',
@@ -18,7 +18,7 @@ const skipExtra = [{ name: 'skip', isRequired: false }];
 
 const manifest = {
   id: 'com.stremiohub.discovery',
-  version: '1.0.0',
+  version: '1.1.0',
   name: 'Stremio Hub',
   description: 'Organised movie and series discovery: new releases, trending, popular, recommendations, top rated, hidden gems and genres.',
   resources: ['catalog'],
@@ -59,7 +59,7 @@ builder.defineCatalogHandler(async ({ type, id, extra }) => {
 
     return { metas };
   } catch (error) {
-    console.error(`[catalog] ${type}/${id}`, error);
+    console.error(`[catalog] ${type}/${id}: ${error.message}`);
     return { metas: [] };
   }
 });
@@ -69,3 +69,7 @@ serveHTTP(builder.getInterface(), { port });
 
 console.log(`\nStremio Hub is running.`);
 console.log(`Manifest: http://127.0.0.1:${port}/manifest.json`);
+
+testConnection()
+  .then(() => console.log('TMDB connection: OK'))
+  .catch((error) => console.error(`TMDB connection: FAILED - ${error.message}`));

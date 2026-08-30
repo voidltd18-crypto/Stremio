@@ -1,6 +1,6 @@
 {
   "name": "stremio-hub",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Stremio discovery addon for new releases, trending, popular, top-rated, genres and recommendations.",
   "main": "src/index.js",
   "scripts": {
